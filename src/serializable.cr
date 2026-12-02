@@ -140,7 +140,7 @@ module FalkorDB
                 {% if ann.nil? || !ann[:ignore] %}
                   when "{{ivar.name}}"
                     %found{ivar.name} = true
-                    %value{ivar.name} = 
+                    %value{ivar.name} =
                     {% if (ann = ivar.annotation(::FalkorDB::Field)) && ann[:converter] %}
                       {{ann[:converter]}}.from_falkordb_value(
                        {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
@@ -227,16 +227,19 @@ module FalkorDB
             key = cache.property(property_id.as(Int64))
             case key
               {% for ivar in @type.instance_vars %}
-                when "{{ivar.name}}"
-                  %found{ivar.name} = true
-                  %value{ivar.name} = 
-                  {% if (ann = ivar.annotation(::FalkorDB::Field)) && ann[:converter] %}
-                    {{ann[:converter]}}.from_falkordb_value(
-                     {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
-                    )
-                  {% else %}
-                    {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
-                  {% end %}
+                {% ann = ivar.annotation(::FalkorDB::Field) %}
+                {% if ann.nil? || !ann[:ignore] %}
+                  when "{{ivar.name}}"
+                    %found{ivar.name} = true
+                    %value{ivar.name} =
+                    {% if ann && ann[:converter] %}
+                      {{ann[:converter]}}.from_falkordb_value(
+                       {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
+                      )
+                    {% else %}
+                      {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
+                    {% end %}
+                {% end %}
               {% end %}
             else
               unknown_falkordb_node_property key, value
@@ -244,13 +247,16 @@ module FalkorDB
           end
 
           {% for ivar in @type.instance_vars %}
-            if %found{ivar.name}
-              @{{ivar}} = %value{ivar.name}
-            {% unless ivar.type.nilable? || ivar.has_default_value? %}
-            else
-              raise PropertyMissing.new("Relationship did not contain the property `{{ivar.name}}`")
+            {% ann = ivar.annotation(::FalkorDB::Field) %}
+            {% if ann.nil? || !ann[:ignore] %}
+              if %found{ivar.name}
+                @{{ivar}} = %value{ivar.name}
+              {% unless ivar.type.nilable? || ivar.has_default_value? %}
+              else
+                raise PropertyMissing.new("Relationship did not contain the property `{{ivar.name}}`")
+              {% end %}
+              end
             {% end %}
-            end
           {% end %}
         {% end %}
       end
@@ -277,7 +283,7 @@ module FalkorDB
         end
 
         {% for ivar in @type.instance_vars %}
-          %type{ivar.name}, %value{ivar.name} = 
+          %type{ivar.name}, %value{ivar.name} =
           @{{ivar.name}} = {{ivar.type}}.from_falkordb_value
         {% end %}
       end
