@@ -517,7 +517,7 @@ module FalkorDB
     )
     end
 
-    # Iterate over each of the results, yielding a tuple containing instances
+    # Iterate over each of the results, yielding a row containing instances
     # of the types in `T`.
     def each_row(&)
       field_map = Hash(String, Int32).new(initial_capacity: @fields.size)
