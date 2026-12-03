@@ -364,6 +364,43 @@ describe FalkorDB do
 
       graph.constraints.list.should be_empty
     end
+
+    test "captures unique constraint violation errors on nodes as ConstraintViolations" do
+      graph.indices.create "User", "email"
+      graph.constraints.create :unique, node_label: "User", properties: %w[email]
+      email = "me@example.com"
+      graph.write_query "CREATE (:User{email: $email})", email: email
+
+      expect_raises FalkorDB::ConstraintViolation, "property set on node with type User violates a constraint" do
+        graph.write_query "CREATE (:User{email: $email})", email: email
+      end
+    end
+
+    test "captures mandatory constraint violation errors on nodes as ConstraintViolations" do
+      graph.constraints.create :mandatory, node_label: "User", properties: %w[email]
+
+      expect_raises FalkorDB::ConstraintViolation, "node with label User missing property email" do
+        graph.write_query "CREATE (:User)"
+      end
+    end
+
+    test "captures unique constraint violation errors on relationships as ConstraintViolations" do
+      graph.indices.create relationship_type: "HAS_MEMBER", properties: %w[since]
+      graph.constraints.create :unique, relationship_type: "HAS_MEMBER", properties: %w[since]
+      graph.write_query "CREATE (:Team)-[:HAS_MEMBER{since:2024}]->(:User)"
+
+      expect_raises FalkorDB::ConstraintViolation, %{property set on relationship with type HAS_MEMBER violates a constraint} do
+        graph.write_query "CREATE (:Team)-[:HAS_MEMBER{since:2024}]->(:User)"
+      end
+    end
+
+    test "captures mandatory constraint violation errors on relationships as ConstraintViolations" do
+      graph.constraints.create :mandatory, relationship_type: "HAS_MEMBER", properties: %w[since]
+
+      expect_raises FalkorDB::ConstraintViolation, "edge with relationship-type HAS_MEMBER missing property since" do
+        graph.write_query "CREATE (:Team)-[:HAS_MEMBER]->(:User)"
+      end
+    end
   end
 
   test "explains queries" do

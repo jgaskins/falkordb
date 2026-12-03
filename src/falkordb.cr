@@ -286,6 +286,12 @@ module FalkorDB
     rescue ex : Redis::Error
       if (message = ex.message) && (match = message.match(/unique constraint violation on (node|edge) of type (\w+)/))
         raise ConstraintViolation.new("property set on #{match[1]} with type #{match[2]} violates a constraint", cause: ex)
+      elsif (message = ex.message) && (match = message.match(/(node|edge) with label (\w+) missing property (\w+)/))
+        raise ConstraintViolation.new(message, cause: ex)
+      elsif (message = ex.message) && (match = message.match(/unique constraint violation, on edge of relationship-type (\w+)/))
+        raise ConstraintViolation.new("property set on relationship with type #{match[1]} violates a constraint", cause: ex)
+      elsif (message = ex.message) && (match = message.match(/edge with relationship-type (\w+) missing property (\w+)/))
+        raise ConstraintViolation.new(ex.message, cause: ex)
       else
         raise ex
       end

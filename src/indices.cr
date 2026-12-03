@@ -30,6 +30,30 @@ module FalkorDB
       end
     end
 
+    def create(*, relationship_type : String, properties : Enumerable(String))
+      cypher = String.build do |str|
+        str << "CREATE INDEX FOR ()-[r:" << relationship_type << "]->() ON ("
+        properties.each_with_index 1 do |property, index|
+          str << "r." << property
+          if index < properties.size
+            str << ", "
+          end
+        end
+
+        str << ')'
+      end
+
+      begin
+        graph.write_query cypher
+      rescue ex : Redis::Error
+        if (msg = ex.message) && (match = msg.match(/Attribute '(.*)' is already indexed/))
+          raise IndexAlreadyExists.new("Index on #{relationship_type.inspect} already indexes #{match[1].inspect}")
+        else
+          raise ex
+        end
+      end
+    end
+
     # Create a full-text index on the given properties of nodes with the given
     # label.
     #
