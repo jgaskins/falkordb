@@ -63,6 +63,31 @@ module FalkorDB
   #   RETURN person, membership, team
   # CYPHER
   # ```
+  #
+  # To get at the graph metadata for a node or relationship (its internal id,
+  # labels or relationship type, and the ids of the nodes a relationship
+  # connects), annotate an instance variable with
+  # `@[FalkorDB::Field(metadata: true)]`. It will be populated with a
+  # `Serializable::Node::Metadata` or `Serializable::Relationship::Metadata`
+  # rather than from a property.
+  #
+  # ```
+  # struct Person
+  #   include FalkorDB::Serializable::Node
+  #
+  #   @[FalkorDB::Field(metadata: true)]
+  #   getter node : Metadata
+  #
+  #   getter id : UUID
+  #   getter name : String
+  # end
+  #
+  # person.node.id     # => 42
+  # person.node.labels # => ["Person"]
+  # ```
+  #
+  # WARNING: FalkorDB reuses the internal ids of deleted entities, so these ids
+  # are only reliable within the results of a single query.
   module Serializable
     module Node
       record Metadata, id : Int64, labels : Array(String)
@@ -126,7 +151,16 @@ module FalkorDB
         cache,
       )
         {% begin %}
-          {% for ivar in @type.instance_vars %}
+          {% property_ivars = @type.instance_vars.select do |ivar|
+               ann = ivar.annotation(::FalkorDB::Field)
+               ann.nil? || !(ann[:ignore] || ann[:metadata])
+             end %}
+          {% metadata_ivars = @type.instance_vars.select do |ivar|
+               ann = ivar.annotation(::FalkorDB::Field)
+               ann && ann[:metadata]
+             end %}
+
+          {% for ivar in property_ivars %}
             %found{ivar.name} = false
             %value{ivar.name} = uninitialized {{ivar.type}}
           {% end %}
@@ -135,37 +169,35 @@ module FalkorDB
             property_id, type, value = property.as(Array)
             key = cache.property(property_id.as(Int64))
             case key
-              {% for ivar in @type.instance_vars %}
-                {% ann = ivar.annotation(::FalkorDB::Field) %}
-                {% if ann.nil? || !ann[:ignore] %}
-                  when "{{ivar.name}}"
-                    %found{ivar.name} = true
-                    %value{ivar.name} =
-                    {% if (ann = ivar.annotation(::FalkorDB::Field)) && ann[:converter] %}
-                      {{ann[:converter]}}.from_falkordb_value(
-                       {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
-                      )
-                    {% else %}
-                      {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
-                    {% end %}
-                {% end %}
+              {% for ivar in property_ivars %}
+                when "{{ivar.name}}"
+                  %found{ivar.name} = true
+                  %value{ivar.name} =
+                  {% if (ann = ivar.annotation(::FalkorDB::Field)) && ann[:converter] %}
+                    {{ann[:converter]}}.from_falkordb_value(
+                     {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
+                    )
+                  {% else %}
+                    {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
+                  {% end %}
               {% end %}
             else
               unknown_falkordb_node_property key, value
             end
           end
 
-          {% for ivar in @type.instance_vars %}
-            {% ann = ivar.annotation(::FalkorDB::Field) %}
-            {% if ann.nil? || !ann[:ignore] %}
-              if %found{ivar.name}
-                @{{ivar}} = %value{ivar.name}
-              {% unless ivar.type.nilable? || ivar.has_default_value? %}
-              else
-                raise PropertyMissing.new("Node did not contain the property `{{ivar.name}}`")
-              {% end %}
-              end
+          {% for ivar in property_ivars %}
+            if %found{ivar.name}
+              @{{ivar}} = %value{ivar.name}
+            {% unless ivar.type.nilable? || ivar.has_default_value? %}
+            else
+              raise PropertyMissing.new("Node did not contain the property `{{ivar.name}}`")
             {% end %}
+            end
+          {% end %}
+
+          {% for ivar in metadata_ivars %}
+            @{{ivar}} = metadata
           {% end %}
         {% end %}
       end
@@ -181,8 +213,8 @@ module FalkorDB
       record Metadata,
         id : Int64,
         type : String,
-        source_node : Int64,
-        destination_node : Int64
+        source_node_id : Int64,
+        destination_node_id : Int64
 
       def self.from_falkordb_value(node_type : T.class, value_type : FalkorDB::ValueType, value, cache) : T forall T
         id, type, source_node, destination_node, properties = value.as(Array)
@@ -190,8 +222,8 @@ module FalkorDB
         metadata = Metadata.new(
           id: id.as(Int64),
           type: cache.relationship_type(type.as(Int64)),
-          source_node: source_node.as(Int64),
-          destination_node: destination_node.as(Int64),
+          source_node_id: source_node.as(Int64),
+          destination_node_id: destination_node.as(Int64),
         )
 
         T.new_from_falkordb_relationship(metadata, properties.as(Array), cache)
@@ -217,7 +249,16 @@ module FalkorDB
 
       def initialize(metadata : ::FalkorDB::Serializable::Relationship::Metadata, properties : Array, cache)
         {% begin %}
-          {% for ivar in @type.instance_vars %}
+          {% property_ivars = @type.instance_vars.select do |ivar|
+               ann = ivar.annotation(::FalkorDB::Field)
+               ann.nil? || !(ann[:ignore] || ann[:metadata])
+             end %}
+          {% metadata_ivars = @type.instance_vars.select do |ivar|
+               ann = ivar.annotation(::FalkorDB::Field)
+               ann && ann[:metadata]
+             end %}
+
+          {% for ivar in property_ivars %}
             %found{ivar.name} = false
             %value{ivar.name} = uninitialized {{ivar.type}}
           {% end %}
@@ -226,37 +267,36 @@ module FalkorDB
             property_id, type, value = property.as(Array)
             key = cache.property(property_id.as(Int64))
             case key
-              {% for ivar in @type.instance_vars %}
+              {% for ivar in property_ivars %}
                 {% ann = ivar.annotation(::FalkorDB::Field) %}
-                {% if ann.nil? || !ann[:ignore] %}
-                  when "{{ivar.name}}"
-                    %found{ivar.name} = true
-                    %value{ivar.name} =
-                    {% if ann && ann[:converter] %}
-                      {{ann[:converter]}}.from_falkordb_value(
-                       {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
-                      )
-                    {% else %}
-                      {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
-                    {% end %}
-                {% end %}
+                when "{{ivar.name}}"
+                  %found{ivar.name} = true
+                  %value{ivar.name} =
+                  {% if ann && ann[:converter] %}
+                    {{ann[:converter]}}.from_falkordb_value(
+                     {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
+                    )
+                  {% else %}
+                    {{ivar.type}}.from_falkordb_value(::FalkorDB::ValueType.new(type.as(Int).to_i), value, cache)
+                  {% end %}
               {% end %}
             else
               unknown_falkordb_node_property key, value
             end
           end
 
-          {% for ivar in @type.instance_vars %}
-            {% ann = ivar.annotation(::FalkorDB::Field) %}
-            {% if ann.nil? || !ann[:ignore] %}
-              if %found{ivar.name}
-                @{{ivar}} = %value{ivar.name}
-              {% unless ivar.type.nilable? || ivar.has_default_value? %}
-              else
-                raise PropertyMissing.new("Relationship did not contain the property `{{ivar.name}}`")
-              {% end %}
-              end
+          {% for ivar in property_ivars %}
+            if %found{ivar.name}
+              @{{ivar}} = %value{ivar.name}
+            {% unless ivar.type.nilable? || ivar.has_default_value? %}
+            else
+              raise PropertyMissing.new("Relationship did not contain the property `{{ivar.name}}`")
             {% end %}
+            end
+          {% end %}
+
+          {% for ivar in metadata_ivars %}
+            @{{ivar}} = metadata
           {% end %}
         {% end %}
       end

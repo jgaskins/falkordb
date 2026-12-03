@@ -11,12 +11,26 @@ private struct User
   getter ignored : String?
 end
 
+private struct Product
+  include FalkorDB::Serializable::Node
+
+  @[FalkorDB::Field(metadata: true)]
+  getter node_metadata : Metadata
+end
+
 private struct Membership
   include FalkorDB::Serializable::Relationship
 
   getter since : Time = Time::UNIX_EPOCH
   @[FalkorDB::Field(ignore: true)]
   getter ignored : String?
+end
+
+private struct LineItem
+  include FalkorDB::Serializable::Relationship
+
+  @[FalkorDB::Field(metadata: true)]
+  getter rel_metadata : Metadata
 end
 
 redis = Redis::Client.new(URI.parse("redis://localhost:6380"))
@@ -32,13 +46,15 @@ describe FalkorDB::Serializable::Node do
 
     # Prime the label and property cache
     graph.run_write <<-CYPHER
-      CREATE (user:User{
+      CREATE (:User{
         id: randomUUID(),
         name: "Jamie",
         login_count: 123,
         created_at: 0,
         ignored: "ignore me"
       })
+
+      CREATE (:Product:PublishedProduct)
     CYPHER
   end
   after_all { graph.delete! }
@@ -97,6 +113,18 @@ describe FalkorDB::Serializable::Node do
 
     user.ignored.should be_nil
   end
+
+  it "sets node id and labels based on `metadata` properties of the annotation" do
+    node_data = [
+      42_i64,
+      [1_i64, 2_i64],
+      [] of Redis::Value,
+    ]
+    product = FalkorDB::Serializable::Node.from_falkordb_value(Product, :node, node_data, cache)
+
+    product.node_metadata.id.should eq 42
+    product.node_metadata.labels.should eq %w[Product PublishedProduct]
+  end
 end
 
 describe FalkorDB::Serializable::Relationship do
@@ -108,8 +136,9 @@ describe FalkorDB::Serializable::Relationship do
     graph.run_write <<-CYPHER, {membership: {since: 1795556980000, ignored: "ignore me"}}
       CREATE ()-[membership:MEMBER_OF]->()
       SET membership = $membership
-      RETURN membership
     CYPHER
+
+    graph.run_write "CREATE ()-[:HAS_PRODUCT]->()"
   end
 
   it "parses Relationship results" do
@@ -159,5 +188,22 @@ describe FalkorDB::Serializable::Relationship do
     membership = FalkorDB::Serializable::Relationship.from_falkordb_value(Membership, :edge, rel_data, cache)
 
     membership.ignored.should be_nil
+  end
+
+  it "allows setting relation type metadata with the Field annotation" do
+    rel_data = [
+      1337_i64,           # id
+      1_i64,              # relationship type
+      42_i64,             # source node
+      69_i64,             # destination node
+      [] of Redis::Value, # properties
+    ]
+
+    line_item = FalkorDB::Serializable::Relationship.from_falkordb_value(LineItem, :edge, rel_data, cache)
+
+    line_item.rel_metadata.id.should eq 1337
+    line_item.rel_metadata.type.should eq "HAS_PRODUCT"
+    line_item.rel_metadata.source_node_id.should eq 42
+    line_item.rel_metadata.destination_node_id.should eq 69
   end
 end
