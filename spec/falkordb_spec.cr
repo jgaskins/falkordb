@@ -145,7 +145,7 @@ describe FalkorDB do
         .first
         .should eq [value]
     end
-    test_can_serialize [1,2,3]
+    test_can_serialize [1, 2, 3]
     test_can_serialize FalkorDB::Map{"a" => 1i64, "b" => 2i64}
     test_can_serialize FalkorDB::Point.new(12, 34), "RETURN point($value)"
     test_can_serialize FalkorDB::LocalTime.new(12, 34, 56),
